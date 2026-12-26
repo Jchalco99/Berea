@@ -30,10 +30,12 @@ class MainActivity : ComponentActivity() {
             applicationContext,
             RetoBiblicoDatabase::class.java,
             "reto_biblico_db"
-        ).build()
+        )
+            // Solo durante desarrollo mientras Room se mantiene en version = 1
+            .fallbackToDestructiveMigration()
+            .build()
 
         val viewModel = RetoViewModel(baseDeDatos.preguntaDao())
-        viewModel.inicializarBaseDeDatos()
 
         val versiculoDao = baseDeDatos.versiculoDao()
 

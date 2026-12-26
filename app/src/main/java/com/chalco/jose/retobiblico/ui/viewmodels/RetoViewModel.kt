@@ -6,7 +6,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.chalco.jose.retobiblico.data.PreguntasPDF
 import com.chalco.jose.retobiblico.data.local.Pregunta
 import com.chalco.jose.retobiblico.data.local.PreguntaDao
 import kotlinx.coroutines.Dispatchers
@@ -31,44 +30,44 @@ class RetoViewModel(private val dao: PreguntaDao) : ViewModel() {
     var preguntaActual by mutableStateOf<Pregunta?>(null)
         private set
 
-    var opcionesMezcladas by mutableStateOf<List<String>>(emptyList())
+    var respuestaRevelada by mutableStateOf(false)
         private set
 
-    fun inicializarBaseDeDatos() {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (dao.obtenerTodasLasPreguntas().isEmpty()) {
-                dao.insertarPreguntas(PreguntasPDF.listaVolumen1)
-            }
-        }
-    }
-
     fun iniciarJuego(volumen: Int) {
-        volumenActual = volumen // Guardamos el volumen que estamos jugando
+        if (volumen != volumenActual) {
+            tarjetasJugadas.clear()
+        }
+        volumenActual = volumen
+        juegoTerminado = false
 
         viewModelScope.launch(Dispatchers.IO) {
             val todasLasPreguntas = dao.obtenerPreguntasPorVolumen(volumen)
 
-            if (todasLasPreguntas.isNotEmpty()) {
-                val preguntasAgrupadasPorTarjeta = todasLasPreguntas.groupBy { it.numeroTarjeta }
+            if (todasLasPreguntas.isEmpty()) {
+                preguntasDeLaTarjeta = emptyList()
+                indicePreguntaActual = 0
+                preguntaActual = null
+                respuestaRevelada = false
+                return@launch
+            }
 
-                // NUEVO: Filtramos para dejar solo las tarjetas que NO están en nuestra memoria
-                val tarjetasDisponibles = preguntasAgrupadasPorTarjeta.keys.filter { it !in tarjetasJugadas }
+            val preguntasAgrupadasPorTarjeta = todasLasPreguntas.groupBy { it.numeroTarjeta }
+            val tarjetasDisponibles = preguntasAgrupadasPorTarjeta.keys.filter { it !in tarjetasJugadas }
 
-                if (tarjetasDisponibles.isEmpty()) {
-                    // Si ya no quedan disponibles, ¡el juego terminó!
-                    juegoTerminado = true
-                } else {
-                    // Elegimos una al azar de las que sobran
-                    val numeroDeTarjetaElegida = tarjetasDisponibles.random()
+            if (tarjetasDisponibles.isEmpty()) {
+                juegoTerminado = true
+            } else {
+                val numeroDeTarjetaElegida = tarjetasDisponibles.random()
+                tarjetasJugadas.add(numeroDeTarjetaElegida)
 
-                    // La anotamos en la memoria para que no vuelva a salir
-                    tarjetasJugadas.add(numeroDeTarjetaElegida)
-
-                    preguntasDeLaTarjeta = preguntasAgrupadasPorTarjeta[numeroDeTarjetaElegida] ?: emptyList()
-                    cargarPreguntaPorIndice(0)
-                }
+                preguntasDeLaTarjeta = preguntasAgrupadasPorTarjeta[numeroDeTarjetaElegida] ?: emptyList()
+                cargarPreguntaPorIndice(0)
             }
         }
+    }
+
+    fun revelarRespuesta() {
+        respuestaRevelada = true
     }
 
     fun avanzarSiguientePregunta() {
@@ -77,28 +76,20 @@ class RetoViewModel(private val dao: PreguntaDao) : ViewModel() {
         if (siguienteIndice < preguntasDeLaTarjeta.size) {
             cargarPreguntaPorIndice(siguienteIndice)
         } else {
-            // Ya sacamos las 3 de esta tarjeta, pedimos otra de la baraja
             iniciarJuego(volumenActual)
         }
     }
 
-    // Borra la memoria y vuelve a empezar
     fun reiniciarJuego() {
         tarjetasJugadas.clear()
         juegoTerminado = false
+        respuestaRevelada = false
         iniciarJuego(volumenActual)
     }
 
     private fun cargarPreguntaPorIndice(indice: Int) {
         indicePreguntaActual = indice
-        val pregunta = preguntasDeLaTarjeta[indice]
-        preguntaActual = pregunta
-
-        opcionesMezcladas = listOf(
-            pregunta.respuestaCorrecta,
-            pregunta.respuestaIncorrecta1,
-            pregunta.respuestaIncorrecta2,
-            pregunta.respuestaIncorrecta3
-        ).shuffled()
+        preguntaActual = preguntasDeLaTarjeta[indice]
+        respuestaRevelada = false
     }
 }
