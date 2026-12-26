@@ -18,3 +18,5 @@ graphify-out/
 .gemini/
 .cursor/
 
+
+app/google-services.json
