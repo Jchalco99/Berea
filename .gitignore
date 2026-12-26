@@ -20,3 +20,6 @@ graphify-out/
 
 
 app/google-services.json
+
+app/src/main/assets/rv1960.json
+scripts/volumenes/*.json
