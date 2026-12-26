@@ -34,7 +34,7 @@ function getProjectId() {
     const rc = JSON.parse(fs.readFileSync(rcPath, 'utf8'));
     if (rc?.projects?.default) return rc.projects.default;
   }
-  return 'reto-biblico-app';
+  return 'berea-biblia';
 }
 
 function getAccessToken() {

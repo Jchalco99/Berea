@@ -8,13 +8,13 @@ plugins {
 }
 
 android {
-    namespace = "com.chalco.jose.retobiblico"
+    namespace = "com.chalco.jose.berea"
     compileSdk {
         version = release(37)
     }
 
     defaultConfig {
-        applicationId = "com.chalco.jose.retobiblico"
+        applicationId = "com.chalco.jose.berea"
         minSdk = 24
         targetSdk = 37
         versionCode = 1
@@ -74,7 +74,16 @@ dependencies {
 
     implementation("androidx.navigation:navigation-compose:2.7.7")
 
-    // 3. Firebase (Cloud Firestore)
-    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    // 3. Firebase (Cloud Firestore + Auth)
+    implementation(platform("com.google.firebase:firebase-bom:34.19.0"))
     implementation("com.google.firebase:firebase-firestore")
+    implementation("com.google.firebase:firebase-auth")
+
+    // 4. Google Sign-In (Credential Manager)
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+
+    // 5. Iconos Material extendidos
+    implementation("androidx.compose.material:material-icons-extended")
 }

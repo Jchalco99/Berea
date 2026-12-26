@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Reto Biblico"
+rootProject.name = "Berea"
 include(":app")

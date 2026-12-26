@@ -5,56 +5,312 @@ rules_version = '2';
 // ===============================================================
 //
 // Database: (default)
-// App: RetoBiblico (Android / Kotlin / Offline-first with Room)
-// Access Model: Public read-only catalog and bundled question packs.
-//   All writes are performed exclusively server-side via trusted
-//   CLI / Admin SDK scripts (which bypass Security Rules).
-//   No client authentication is required; no PII is stored.
+// App: Berea (Android / Kotlin / Offline-first with Room)
+// Project: berea-biblia
+//
+// Access & Security Model:
+//   - Catalog (`volumenes`), question packs (`paquetes`), and the global
+//     feature flag (`config/app`) are intentionally publicly readable to
+//     support the offline-first catalog, single-read pack downloads, and
+//     existing CLI upload scripts. None of these collections store PII.
+//   - Admin privileges are resolved via `usuarios/{request.auth.uid}.rol == 'admin'`.
+//   - The `rol` field CANNOT be set to 'admin' or modified by any client
+//     (not even an existing admin). Role promotion/demotion must be performed
+//     exclusively via the Firebase Console or trusted Admin SDK.
+//   - `usuarios/{uid}` contains PII (`correo`) and is strictly restricted to
+//     the document owner and admins.
+//   - `sugerencias/{sugerenciaId}` is readable only by its author and admins;
+//     created only by authenticated users as 'pendiente'; reviewed/deleted
+//     exclusively by admins.
+//   - All other paths and nested subcollections are denied by default.
 //
 // Collection: volumenes
 // Document ID: {volumenId}
 // Fields:
-//   - volumenId: string/int (required) - volume identifier matching document ID
-//   - titulo: string (required) - display title of the volume
-//   - descripcion: string (required) - short description shown in the catalog
-//   - version: int (required) - version number used for optional updates
-//   - totalPreguntas: int (required) - total number of questions in the pack
-//   - disponible: bool (required) - availability flag in the catalog
+//   - volumenId: int (>= 1) | string (1..60) (required) - volume identifier
+//   - titulo: string (required, 1..150 chars) - display title
+//   - descripcion: string (required, 0..1000 chars) - catalog description
+//   - version: int (required, 1..1000000) - pack version number
+//   - totalPreguntas: int (required, 0..10000) - question count in pack
+//   - disponible: bool (required) - catalog visibility flag
 //
 // Collection: paquetes
 // Document ID: {volumenId}
 // Fields:
-//   - preguntas: list<map> (required, < 1 MB total doc) - bundled question items:
-//       - remoteId: string/int
-//       - volumen: int
-//       - numeroTarjeta: int
-//       - textoPregunta: string
-//       - respuestaCorrecta: string
-//       - referenciaBiblica: string (nullable)
-//       - explicacionAdicional: string (nullable)
-//       - nombreImagen: string (nullable, references local APK WebP asset)
-//   (Optional metadata fields written by the Admin SDK script, e.g., volumenId, version)
+//   - volumenId: int (>= 1) | string (1..60) (optional) - volume identifier
+//   - version: int (required, 1..1000000) - pack version number
+//   - preguntas: list<map> (required, <= 1000 items, < 1 MB total doc) -
+//       each item contains: remoteId, volumen, numeroTarjeta, textoPregunta,
+//       respuestaCorrecta, categoria, claveRespuesta, referenciaBiblica,
+//       explicacionAdicional, nombreImagen
+//
+// Collection: usuarios
+// Document ID: {uid} (matches Firebase Auth UID)
+// Fields:
+//   - uid: string (required, immutable, == auth UID) - owner UID
+//   - nombre: string (required, 1..100 chars) - display name
+//   - correo: string (required, immutable, valid email <= 150 chars) - PII email
+//   - rol: string (required, immutable, 'usuario' | 'admin'; must be 'usuario' on create)
+//   - avatar: string (required, 0..50 chars) - avatar identifier
+//   - estrellas: int (required, 0 on create, 0..1000000 on update) - earned stars
+//   - puntaje: int (required, 0 on create, 0..100000000 on update) - total score
+//   - racha: int (required, 0 on create, 0..100000 on update) - current streak
+//   - progresoVolumenes: map<string, int> (required, <= 200 entries) - progress per volume
+//
+// Collection: sugerencias
+// Document ID: {sugerenciaId}
+// Fields:
+//   - uid: string (required, immutable, == auth UID on create, 1..128 chars)
+//   - nombreUsuario: string (required, immutable, 0..100 chars)
+//   - volumenId: int (required, immutable, 1..10000)
+//   - numeroTarjeta: int (required, immutable, 1..100000)
+//   - remoteId: string (required, immutable, 1..100 chars)
+//   - tipo: string (required, immutable, 1..60 chars)
+//   - textoActual: string (required, immutable, 0..2000 chars)
+//   - propuesta: string (required, immutable, 1..2000 chars)
+//   - estado: string (required, 'pendiente' on create, 'pendiente' | 'aprobada' | 'descartada')
+//   - creadoEn: int (> 0) | timestamp (required, immutable)
+//   - revisadoPor: string (optional, 1..128 chars, nullable; admin-only on update)
+//   - revisadoEn: int (> 0) | timestamp (optional, nullable; admin-only on update)
+//
+// Collection: config
+// Document ID: app (only `config/app` is permitted)
+// Fields:
+//   - pistaBiblicaHabilitada: bool (required) - global Bible hint feature flag
 //
 // ===============================================================
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Public read-only catalog metadata for downloadable question volumes.
-    // Nested subcollections are NOT matched and remain denied by default.
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // Checks admin role using exists() before get() to avoid null errors.
+    // Reads bypass Security Rules and do not cause recursive evaluation.
+    function isAdmin() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/usuarios/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.rol == 'admin';
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 150 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidIdField(val) {
+      return (val is int && val >= 1) ||
+        (val is string && val.size() >= 1 && val.size() <= 60);
+    }
+
+    function isValidTimestampOrMillis(val) {
+      return val is timestamp || (val is int && val > 0);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidVolumen(data) {
+      let fields = [
+        'volumenId',
+        'titulo',
+        'descripcion',
+        'version',
+        'totalPreguntas',
+        'disponible'
+      ];
+      return hasOnlyAllowedFields(data, fields) &&
+        hasRequiredFields(data, fields) &&
+        isValidIdField(data.volumenId) &&
+        isValidString(data.titulo, 1, 150) &&
+        isValidString(data.descripcion, 0, 1000) &&
+        data.version is int && data.version >= 1 && data.version <= 1000000 &&
+        data.totalPreguntas is int && data.totalPreguntas >= 0 && data.totalPreguntas <= 10000 &&
+        data.disponible is bool;
+    }
+
+    function isValidPaquete(data) {
+      return hasOnlyAllowedFields(data, ['volumenId', 'version', 'preguntas']) &&
+        hasRequiredFields(data, ['version', 'preguntas']) &&
+        (!('volumenId' in data) || isValidIdField(data.volumenId)) &&
+        data.version is int && data.version >= 1 && data.version <= 1000000 &&
+        data.preguntas is list && data.preguntas.size() <= 1000 &&
+        (data.preguntas.size() == 0 || data.preguntas[0] is map);
+    }
+
+    function isValidUsuario(data) {
+      let fields = [
+        'uid',
+        'nombre',
+        'correo',
+        'rol',
+        'avatar',
+        'estrellas',
+        'puntaje',
+        'racha',
+        'progresoVolumenes'
+      ];
+      return hasOnlyAllowedFields(data, fields) &&
+        hasRequiredFields(data, fields) &&
+        isValidString(data.uid, 1, 128) &&
+        isValidString(data.nombre, 1, 100) &&
+        isValidEmail(data.correo) &&
+        data.rol in ['usuario', 'admin'] &&
+        isValidString(data.avatar, 0, 50) &&
+        data.estrellas is int && data.estrellas >= 0 && data.estrellas <= 1000000 &&
+        data.puntaje is int && data.puntaje >= 0 && data.puntaje <= 100000000 &&
+        data.racha is int && data.racha >= 0 && data.racha <= 100000 &&
+        data.progresoVolumenes is map && data.progresoVolumenes.size() <= 200;
+    }
+
+    function isValidSugerencia(data) {
+      let requiredFields = [
+        'uid',
+        'nombreUsuario',
+        'volumenId',
+        'numeroTarjeta',
+        'remoteId',
+        'tipo',
+        'textoActual',
+        'propuesta',
+        'estado',
+        'creadoEn'
+      ];
+      let allowedFields = [
+        'uid',
+        'nombreUsuario',
+        'volumenId',
+        'numeroTarjeta',
+        'remoteId',
+        'tipo',
+        'textoActual',
+        'propuesta',
+        'estado',
+        'creadoEn',
+        'revisadoPor',
+        'revisadoEn'
+      ];
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, requiredFields) &&
+        isValidString(data.uid, 1, 128) &&
+        isValidString(data.nombreUsuario, 0, 100) &&
+        data.volumenId is int && data.volumenId >= 1 && data.volumenId <= 10000 &&
+        data.numeroTarjeta is int && data.numeroTarjeta >= 1 && data.numeroTarjeta <= 100000 &&
+        isValidString(data.remoteId, 1, 100) &&
+        isValidString(data.tipo, 1, 60) &&
+        isValidString(data.textoActual, 0, 2000) &&
+        isValidString(data.propuesta, 1, 2000) &&
+        data.estado in ['pendiente', 'aprobada', 'descartada'] &&
+        isValidTimestampOrMillis(data.creadoEn) &&
+        (!('revisadoPor' in data) || data.revisadoPor == null || isValidString(data.revisadoPor, 1, 128)) &&
+        (!('revisadoEn' in data) || data.revisadoEn == null || isValidTimestampOrMillis(data.revisadoEn));
+    }
+
+    function isValidConfigApp(data) {
+      return hasOnlyAllowedFields(data, ['pistaBiblicaHabilitada']) &&
+        hasRequiredFields(data, ['pistaBiblicaHabilitada']) &&
+        data.pistaBiblicaHabilitada is bool;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Public read-only catalog metadata; admin-only writes.
     match /volumenes/{volumenId} {
       allow read: if true;
-      allow write: if false;
+      allow create, update: if isAdmin() && isValidVolumen(request.resource.data);
+      allow delete: if isAdmin();
     }
 
-    // Public read-only bundled question packs (1 read per volume downloaded to Room).
-    // Nested subcollections are NOT matched and remain denied by default.
+    // 2. Public read-only bundled question packs; admin-only writes.
     match /paquetes/{volumenId} {
       allow read: if true;
-      allow write: if false;
+      allow create, update: if isAdmin() && isValidPaquete(request.resource.data);
+      allow delete: if isAdmin();
     }
 
-    // Explicit default deny for all other collections and subcollections.
+    // 3. User profiles (contains PII: `correo`).
+    //    - Read: owner or admin only.
+    //    - Create: owner only, strictly as 'usuario' with zeroed counters.
+    //    - Update: owner or admin; `uid`, `rol`, and `correo` are immutable
+    //      from clients (compatible with SetOptions.merge() on existing docs).
+    //    - Delete: disabled for clients.
+    match /usuarios/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isOwner(uid) &&
+        isValidUsuario(request.resource.data) &&
+        request.resource.data.uid == uid &&
+        request.resource.data.rol == 'usuario' &&
+        request.resource.data.estrellas == 0 &&
+        request.resource.data.puntaje == 0 &&
+        request.resource.data.racha == 0 &&
+        (!('email' in request.auth.token) ||
+          !(request.auth.token.email is string) ||
+          request.resource.data.correo.lower() == request.auth.token.email.lower());
+      allow update: if isValidUsuario(request.resource.data) &&
+        areImmutableFieldsUnchanged(['uid', 'rol', 'correo']) &&
+        (isOwner(uid) || isAdmin());
+      allow delete: if false;
+    }
+
+    // 4. Card suggestions / errata reports.
+    //    - Read: author or admin only.
+    //    - Create: authenticated user as themselves with estado == 'pendiente'.
+    //    - Update: admin only; only review fields (`estado`, `revisadoPor`,
+    //      `revisadoEn`) may be modified.
+    //    - Delete: admin only.
+    match /sugerencias/{sugerenciaId} {
+      allow read: if (isAuthenticated() && resource.data.uid == request.auth.uid) || isAdmin();
+      allow create: if isAuthenticated() &&
+        isValidSugerencia(request.resource.data) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.estado == 'pendiente' &&
+        !('revisadoPor' in request.resource.data) &&
+        !('revisadoEn' in request.resource.data);
+      allow update: if isAdmin() &&
+        isValidSugerencia(request.resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['estado', 'revisadoPor', 'revisadoEn']);
+      allow delete: if isAdmin();
+    }
+
+    // 5. Global non-sensitive app configuration (`config/app` only).
+    match /config/app {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidConfigApp(request.resource.data);
+      allow delete: if false;
+    }
+
+    // 6. Explicit default deny for all other collections and subcollections.
     match /{document=**} {
       allow read, write: if false;
     }
