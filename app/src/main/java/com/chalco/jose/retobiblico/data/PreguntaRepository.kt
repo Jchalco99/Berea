@@ -1,5 +1,6 @@
 package com.chalco.jose.retobiblico.data
 
+import com.chalco.jose.retobiblico.data.local.CategoriaPregunta
 import com.chalco.jose.retobiblico.data.local.Pregunta
 import com.chalco.jose.retobiblico.data.local.PreguntaDao
 import com.chalco.jose.retobiblico.data.local.VolumenLocal
@@ -138,6 +139,12 @@ class PreguntaRepository(
                 ?: throw IllegalStateException("Pregunta '$remoteId' sin respuesta correcta.")
             val numeroTarjeta = (item["numeroTarjeta"] as? Number)?.toInt() ?: 1
             val volumen = (item["volumen"] as? Number)?.toInt() ?: volumenId
+            val categoria = (item["categoria"] as? String)
+                ?.let { CategoriaPregunta.desdeClave(it).clave }
+                ?: CategoriaPregunta.PERSONAJE.clave
+            val claveRespuesta = (item["claveRespuesta"] as? String)
+                ?.takeIf { it.isNotBlank() }
+                ?: normalizarClaveRespuesta(respuestaCorrecta)
             val referenciaBiblica = item["referenciaBiblica"] as? String
             val explicacionAdicional = item["explicacionAdicional"] as? String
             val nombreImagen = item["nombreImagen"] as? String
@@ -146,6 +153,8 @@ class PreguntaRepository(
                 remoteId = remoteId,
                 textoPregunta = textoPregunta,
                 respuestaCorrecta = respuestaCorrecta,
+                categoria = categoria,
+                claveRespuesta = claveRespuesta,
                 volumen = volumen,
                 numeroTarjeta = numeroTarjeta,
                 referenciaBiblica = referenciaBiblica,
@@ -177,4 +186,17 @@ private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine {
     addOnSuccessListener { result -> cont.resume(result) }
     addOnFailureListener { exception -> cont.resumeWithException(exception) }
     addOnCanceledListener { cont.cancel() }
+}
+
+private fun normalizarClaveRespuesta(texto: String): String {
+    val sinAcentos = java.text.Normalizer.normalize(texto.lowercase().trim(), java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+    var limpio = sinAcentos
+    val prefijo = Regex("^(?:a|de|en|el|la|los|las|un|una|san)\\s+")
+    while (prefijo.containsMatchIn(limpio)) {
+        val siguiente = limpio.replace(prefijo, "")
+        if (siguiente.isBlank()) break
+        limpio = siguiente
+    }
+    return limpio.replace(Regex("[^a-z0-9]+"), "_").trim('_')
 }

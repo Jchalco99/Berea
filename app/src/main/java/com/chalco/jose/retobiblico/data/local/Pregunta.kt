@@ -12,6 +12,8 @@ data class Pregunta(
 
     val textoPregunta: String,
     val respuestaCorrecta: String,
+    val categoria: String = CategoriaPregunta.PERSONAJE.clave,
+    val claveRespuesta: String = "",
 
     val volumen: Int,
     val numeroTarjeta: Int,
