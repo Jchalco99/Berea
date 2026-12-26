@@ -13,6 +13,20 @@ const { execSync } = require('child_process');
 
 const MAX_DOC_BYTES = 950_000;
 const FORBIDDEN_FIELDS = ['respuestaIncorrecta1', 'respuestaIncorrecta2', 'respuestaIncorrecta3'];
+const ALLOWED_CATEGORIES = [
+  'apostol',
+  'rey',
+  'profeta',
+  'sacerdote',
+  'mujer_biblica',
+  'personaje',
+  'lugar',
+  'numero',
+  'objeto_simbolo',
+  'libro_cita',
+  'evento_accion',
+  'frase_ensenanza'
+];
 
 function getProjectId() {
   const rcPath = path.resolve(__dirname, '..', '.firebaserc');
@@ -75,6 +89,12 @@ function validateVolume(vol) {
     }
     if (typeof p.respuestaCorrecta !== 'string' || !p.respuestaCorrecta.trim()) {
       throw new Error(`La pregunta '${p.remoteId}' no tiene 'respuestaCorrecta'.`);
+    }
+    if (!ALLOWED_CATEGORIES.includes(p.categoria)) {
+      throw new Error(`La pregunta '${p.remoteId}' tiene una 'categoria' inválida: '${p.categoria}'.`);
+    }
+    if (typeof p.claveRespuesta !== 'string' || !p.claveRespuesta.trim()) {
+      throw new Error(`La pregunta '${p.remoteId}' no tiene un 'claveRespuesta' válido.`);
     }
   }
 }
@@ -172,6 +192,8 @@ async function main() {
       numeroTarjeta: p.numeroTarjeta,
       textoPregunta: p.textoPregunta,
       respuestaCorrecta: p.respuestaCorrecta,
+      categoria: p.categoria,
+      claveRespuesta: p.claveRespuesta,
       referenciaBiblica: p.referenciaBiblica ?? null,
       explicacionAdicional: p.explicacionAdicional ?? null,
       nombreImagen: p.nombreImagen ?? null
