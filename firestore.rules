@@ -1,0 +1,62 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Database: (default)
+// App: RetoBiblico (Android / Kotlin / Offline-first with Room)
+// Access Model: Public read-only catalog and bundled question packs.
+//   All writes are performed exclusively server-side via trusted
+//   CLI / Admin SDK scripts (which bypass Security Rules).
+//   No client authentication is required; no PII is stored.
+//
+// Collection: volumenes
+// Document ID: {volumenId}
+// Fields:
+//   - volumenId: string/int (required) - volume identifier matching document ID
+//   - titulo: string (required) - display title of the volume
+//   - descripcion: string (required) - short description shown in the catalog
+//   - version: int (required) - version number used for optional updates
+//   - totalPreguntas: int (required) - total number of questions in the pack
+//   - disponible: bool (required) - availability flag in the catalog
+//
+// Collection: paquetes
+// Document ID: {volumenId}
+// Fields:
+//   - preguntas: list<map> (required, < 1 MB total doc) - bundled question items:
+//       - remoteId: string/int
+//       - volumen: int
+//       - numeroTarjeta: int
+//       - textoPregunta: string
+//       - respuestaCorrecta: string
+//       - referenciaBiblica: string (nullable)
+//       - explicacionAdicional: string (nullable)
+//       - nombreImagen: string (nullable, references local APK WebP asset)
+//   (Optional metadata fields written by the Admin SDK script, e.g., volumenId, version)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Public read-only catalog metadata for downloadable question volumes.
+    // Nested subcollections are NOT matched and remain denied by default.
+    match /volumenes/{volumenId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Public read-only bundled question packs (1 read per volume downloaded to Room).
+    // Nested subcollections are NOT matched and remain denied by default.
+    match /paquetes/{volumenId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Explicit default deny for all other collections and subcollections.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

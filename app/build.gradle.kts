@@ -4,6 +4,7 @@ plugins {
 
     id("com.google.devtools.ksp") version "2.2.10-2.0.2"
     alias(libs.plugins.kotlin.android)
+    id("com.google.gms.google-services")
 }
 
 android {
@@ -72,4 +73,8 @@ dependencies {
     ksp("androidx.room:room-compiler:$room_version")
 
     implementation("androidx.navigation:navigation-compose:2.7.7")
+
+    // 3. Firebase (Cloud Firestore)
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    implementation("com.google.firebase:firebase-firestore")
 }
