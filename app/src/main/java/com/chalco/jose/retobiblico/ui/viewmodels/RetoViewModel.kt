@@ -6,18 +6,33 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.chalco.jose.retobiblico.data.PreguntaRepository
+import com.chalco.jose.retobiblico.data.VolumenCatalogo
 import com.chalco.jose.retobiblico.data.local.Pregunta
-import com.chalco.jose.retobiblico.data.local.PreguntaDao
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-class RetoViewModel(private val dao: PreguntaDao) : ViewModel() {
+class RetoViewModel(private val repository: PreguntaRepository) : ViewModel() {
 
-    // Indica si ya nos quedamos sin tarjetas
+    // Estado del catálogo y descargas
+    var catalogoVolumenes by mutableStateOf<List<VolumenCatalogo>>(emptyList())
+        private set
+
+    var cargandoCatalogo by mutableStateOf(false)
+        private set
+
+    var volumenDescargandoId by mutableStateOf<Int?>(null)
+        private set
+
+    var sinConexion by mutableStateOf(false)
+        private set
+
+    var mensajeError by mutableStateOf<String?>(null)
+        private set
+
+    // Estado de la partida
     var juegoTerminado by mutableStateOf(false)
         private set
 
-    // Memoria de tarjetas que ya salieron en esta partida
     private val tarjetasJugadas = mutableSetOf<Int>()
     private var volumenActual = 1
 
@@ -33,6 +48,48 @@ class RetoViewModel(private val dao: PreguntaDao) : ViewModel() {
     var respuestaRevelada by mutableStateOf(false)
         private set
 
+    fun cargarCatalogo() {
+        if (cargandoCatalogo) return
+        cargandoCatalogo = true
+        mensajeError = null
+
+        viewModelScope.launch {
+            try {
+                val resultado = repository.obtenerCatalogoVolumenes()
+                catalogoVolumenes = resultado.volumenes
+                sinConexion = resultado.sinConexion
+            } catch (e: Exception) {
+                mensajeError = e.localizedMessage ?: "No se pudo cargar el catálogo."
+            } finally {
+                cargandoCatalogo = false
+            }
+        }
+    }
+
+    fun descargarVolumen(volumenId: Int) {
+        if (volumenDescargandoId != null) return
+        val titulo = catalogoVolumenes.firstOrNull { it.volumenId == volumenId }?.titulo
+        volumenDescargandoId = volumenId
+        mensajeError = null
+
+        viewModelScope.launch {
+            try {
+                repository.descargarVolumen(volumenId, tituloFallback = titulo)
+                val resultado = repository.obtenerCatalogoVolumenes()
+                catalogoVolumenes = resultado.volumenes
+                sinConexion = resultado.sinConexion
+            } catch (e: Exception) {
+                mensajeError = "Error al descargar el Volumen $volumenId. Verifica tu conexión."
+            } finally {
+                volumenDescargandoId = null
+            }
+        }
+    }
+
+    fun limpiarError() {
+        mensajeError = null
+    }
+
     fun iniciarJuego(volumen: Int) {
         if (volumen != volumenActual) {
             tarjetasJugadas.clear()
@@ -40,8 +97,8 @@ class RetoViewModel(private val dao: PreguntaDao) : ViewModel() {
         volumenActual = volumen
         juegoTerminado = false
 
-        viewModelScope.launch(Dispatchers.IO) {
-            val todasLasPreguntas = dao.obtenerPreguntasPorVolumen(volumen)
+        viewModelScope.launch {
+            val todasLasPreguntas = repository.obtenerPreguntasLocales(volumen)
 
             if (todasLasPreguntas.isEmpty()) {
                 preguntasDeLaTarjeta = emptyList()

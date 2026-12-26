@@ -14,12 +14,15 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.room.Room
 import com.chalco.jose.retobiblico.data.CargadorBiblia
+import com.chalco.jose.retobiblico.data.PreguntaRepository
 import com.chalco.jose.retobiblico.data.local.RetoBiblicoDatabase
 import com.chalco.jose.retobiblico.ui.screens.PantallaJuego
 import com.chalco.jose.retobiblico.ui.screens.PantallaPrincipal
 import com.chalco.jose.retobiblico.ui.screens.PantallaVolumenes
 import com.chalco.jose.retobiblico.ui.theme.RetoBiblicoTheme
 import com.chalco.jose.retobiblico.ui.viewmodels.RetoViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.firestore.firestore
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -35,7 +38,12 @@ class MainActivity : ComponentActivity() {
             .fallbackToDestructiveMigration()
             .build()
 
-        val viewModel = RetoViewModel(baseDeDatos.preguntaDao())
+        val repository = PreguntaRepository(
+            firestore = Firebase.firestore,
+            preguntaDao = baseDeDatos.preguntaDao(),
+            volumenLocalDao = baseDeDatos.volumenLocalDao()
+        )
+        val viewModel = RetoViewModel(repository)
 
         val versiculoDao = baseDeDatos.versiculoDao()
 
@@ -58,10 +66,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun RetoBiblicoApp(viewModel: RetoViewModel) {
-    // 1. Creamos el controlador (equivalente al hook useRouter)
     val navController = rememberNavController()
 
-    // 2. Definimos el enrutador y la pantalla inicial
     NavHost(navController = navController, startDestination = "inicio") {
 
         composable("inicio") {
@@ -74,7 +80,8 @@ fun RetoBiblicoApp(viewModel: RetoViewModel) {
 
         composable("volumenes") {
             PantallaVolumenes(
-                alSeleccionarVolumen = { volumenId ->
+                viewModel = viewModel,
+                alJugarVolumen = { volumenId ->
                     viewModel.iniciarJuego(volumenId)
                     navController.navigate("juego")
                 }
